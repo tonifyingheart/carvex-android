@@ -595,14 +595,11 @@ class SessionController(
             val sourceAuthentication=requireNotNull(bootstrap.authentication)
             val sourceBinding=SecurityBinding(sourceAuthentication.generation,id,sourceAuthentication.epoch)
             val sourceIdentification=bootstrap.identification
-            r.own(AutoCloseable{sourceIdentification?.invalidate()})
             val sourceContextCurrent=AtomicBoolean(true)
-            r.own(link.bindEpoch(sourceBinding.epoch){
+            r.own(AutoCloseable{
                 sourceContextCurrent.set(false)
                 sourceIdentification?.invalidate()
-                failure(SecurityFailure(SecurityDiagnostic("iAP2","source-link-restart",SecurityReason.STALE_CONTEXT)))
             })
-            if(!sourceContextCurrent.get())securityFailure(SecurityReason.STALE_CONTEXT,phase="source-link-restart")
             networkHandoff.acceptBootstrap(bootstrap)
             lastBootstrap=bootstrap
             val handoff=HandoffSupervisor()
@@ -638,17 +635,21 @@ class SessionController(
             }
             pendingSourceEof.getAndSet(null)?.let{sourceFailure.get().invoke(it)}
             launch {
+                fun sourceLinkBound()=link.generation==sourceBinding.generation&&
+                    link.linkEpoch==sourceBinding.epoch
                 fun checkSourceLink(){
-                    check(sourceContextCurrent.get()&&link.generation==sourceBinding.generation&&
-                        link.linkEpoch==sourceBinding.epoch){"Post-bootstrap iAP link changed"}
+                    check(sourceContextCurrent.get()){"Session source context ended"}
                     // poll owns terminal errors and preserves their cause (notably EOF,
                     // which the handoff supervisor may classify as source detachment).
                 }
                 try{while(isActive){
-                    if(handoff.snapshot.sourceDetached)break
+                    // The accessory may detach Bluetooth immediately after 0x4301.
+                    // That is an expected transport handoff, not proof that the
+                    // successfully negotiated AirPlay security input became stale.
+                    if(handoff.snapshot.sourceDetached||!sourceLinkBound())break
                     checkSourceLink()
                     val command=link.poll()
-                    if(handoff.snapshot.sourceDetached)break
+                    if(handoff.snapshot.sourceDetached||!sourceLinkBound())break
                     checkSourceLink()
                     command?.let{
                     val fields=it.fields
@@ -678,8 +679,7 @@ class SessionController(
                 }
             }
             val air=runner.openSession(network,bootstrap,sourceBinding,VideoEncoder.supportedFps(),
-                {sourceContextCurrent.get()&&!ended.get()&&!failed.isCompleted&&
-                    link.linkEpoch==sourceBinding.epoch&&link.generation==sourceBinding.generation},
+                {sourceContextCurrent.get()&&!ended.get()&&!failed.isCompleted},
                 controlPublication=networkReady.publication,
                 setupInputProvider=setupInputProvider)
             activeAir=air
