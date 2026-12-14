@@ -5,8 +5,16 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * 系统已配对的蓝牙设备 —— 首页第二段的数据源。
@@ -23,6 +31,13 @@ object BondedDevices {
             context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
                 PackageManager.PERMISSION_GRANTED
         else true
+
+    fun scanPermissionGranted(context: Context): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
+            context.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) ==
+                PackageManager.PERMISSION_GRANTED
+        else context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
 
     fun bluetoothEnabled(context: Context): Boolean = runCatching {
         val manager = context.getSystemService(BluetoothManager::class.java) ?: return@runCatching false
@@ -55,16 +70,146 @@ object BondedDevices {
                         ?.uppercase() ?: return@mapNotNull null
                     // 名字可能为空（少数车机不广播名称）；用地址兜底，避免列表出现空行。
                     val name = device.name?.takeIf { it.isNotBlank() } ?: address
-                    Device(name, address, kind(device))
+                    Device(name, address, kind(device), device.bondState)
                 }
                 // 车机排在耳机/音箱前面：这一屏的目的是连车，不是管理音频配件。
                 .sortedWith(compareBy({ if (it.kind == Kind.CAR) 0 else 1 }, { it.name.lowercase() }))
         }.getOrDefault(emptyList())
     }
 
+    /**
+     * Classic Bluetooth discovery plus the already-bonded cache. The platform owns SSP,
+     * PIN entry and confirmation; this application only initiates createBond.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    fun discover(context: Context, timeoutMs: Long = 8_000L): List<Device> {
+        if (!permissionGranted(context) || !scanPermissionGranted(context)) return list(context)
+        val adapter = runCatching {
+            context.getSystemService(BluetoothManager::class.java)?.adapter
+        }.getOrNull()?.takeIf { it.isEnabled } ?: return emptyList()
+        val found = java.util.concurrent.ConcurrentHashMap<String, Device>()
+        list(context).forEach { found[it.address] = it }
+        val done = CountDownLatch(1)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    BluetoothDevice.ACTION_FOUND -> {
+                        val device = if (Build.VERSION.SDK_INT >= 33)
+                            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                        else @Suppress("DEPRECATION")
+                            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                        if (device != null) {
+                            val address = device.address?.uppercase()?.takeIf { it.isNotBlank() } ?: return
+                            val name = device.name?.takeIf { it.isNotBlank() } ?: address
+                            found[address] = Device(
+                                name, address, kind(device), device.bondState,
+                                intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE)
+                                    .takeUnless { it == Short.MIN_VALUE }?.toInt(),
+                            )
+                        }
+                    }
+                    BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> done.countDown()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+        }
+        val registered = runCatching {
+            if (Build.VERSION.SDK_INT >= 33)
+                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            else context.registerReceiver(receiver, filter)
+        }.getOrNull() ?: return found.values.toList()
+        return try {
+            runCatching { adapter.cancelDiscovery() }
+            if (adapter.startDiscovery()) done.await(timeoutMs, TimeUnit.MILLISECONDS)
+            found.values.sortedWith(
+                compareByDescending<Device> { it.bondState == BluetoothDevice.BOND_BONDED }
+                    .thenByDescending { it.rssi ?: Int.MIN_VALUE }
+                    .thenBy { it.name.lowercase() },
+            )
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            found.values.toList()
+        } finally {
+            runCatching { adapter.cancelDiscovery() }
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    /** Blocks on the system bond state machine. It never dismisses or fabricates SSP UI. */
+    @android.annotation.SuppressLint("MissingPermission")
+    fun pair(context: Context, address: String, timeoutMs: Long = 60_000L,
+             onState:(Int)->Unit = {}): Device {
+        if (!permissionGranted(context)) throw SecurityException("BLUETOOTH_CONNECT permission missing")
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+            ?: throw IOException("Bluetooth unavailable")
+        if (!adapter.isEnabled) throw IOException("Bluetooth is disabled")
+        val device = adapter.getRemoteDevice(address.uppercase())
+        onState(device.bondState)
+        if (device.bondState == BluetoothDevice.BOND_BONDED) return snapshot(device)
+        val done = CountDownLatch(1)
+        var outcome = device.bondState
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val changed = if (Build.VERSION.SDK_INT >= 33)
+                    intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                else @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                if (changed?.address != address.uppercase()) return
+                outcome = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, changed.bondState)
+                onState(outcome)
+                if (outcome == BluetoothDevice.BOND_BONDED || outcome == BluetoothDevice.BOND_NONE) done.countDown()
+            }
+        }
+        val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        val registered = runCatching {
+            if (Build.VERSION.SDK_INT >= 33)
+                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            else context.registerReceiver(receiver, filter)
+        }.getOrNull() ?: throw IOException("Unable to observe Bluetooth bond state")
+        return try {
+            if (device.bondState != BluetoothDevice.BOND_BONDING && !device.createBond())
+                throw IOException("Bluetooth pairing request was rejected by the platform")
+            if (!done.await(timeoutMs, TimeUnit.MILLISECONDS))
+                throw IOException("Bluetooth pairing timed out; confirm the system pairing prompt")
+            if (outcome != BluetoothDevice.BOND_BONDED || device.bondState != BluetoothDevice.BOND_BONDED)
+                throw IOException("Bluetooth pairing was rejected or cancelled")
+            snapshot(device)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("Bluetooth pairing interrupted", e)
+        } finally {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    /** Public Android SDK has no app-level unbond operation. Open the system UI where
+     *  the user can remove the bond instead of using hidden APIs or claiming success. */
+    fun openBluetoothSettings(context: Context): Boolean = runCatching {
+        context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    }.getOrDefault(false)
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun snapshot(device: BluetoothDevice): Device {
+        val address = device.address.uppercase()
+        return Device(device.name?.takeIf { it.isNotBlank() } ?: address, address, kind(device), device.bondState)
+    }
+
     enum class Kind { CAR, AUDIO, PHONE, OTHER }
 
-    data class Device(val name: String, val address: String, val kind: Kind)
+    data class Device(
+        val name: String,
+        val address: String,
+        val kind: Kind,
+        val bondState: Int = BluetoothDevice.BOND_NONE,
+        val rssi: Int? = null,
+    ) {
+        val bonded: Boolean get() = bondState == BluetoothDevice.BOND_BONDED
+    }
 
     /**
      * 从 BluetoothClass 判断类别。

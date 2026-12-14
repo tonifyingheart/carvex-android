@@ -72,9 +72,14 @@ Android 侧是分模组设计：`:protocol-api` 定义协议契约，`:protocol-
 
 ## 当前 CarPlay 能力
 
-- 已配对设备列表、显式连接/断开、单设备设置与诊断。
+- 蓝牙附近扫描：已配对设备直接显示，未配对车机可发起系统配对；SSP/PIN
+  确认仍由 Android 系统界面完成。
 - iAP2 链路建立、Identification 流程与控制会话路由。
-- Wi-Fi handoff 与 AirPlay control / RTSP SETUP 流程。
+- Wi-Fi handoff 与 AirPlay control / RTSP SETUP 流程；57/03 提供 6 字节 BSSID
+  时，Android 加入请求会同时限定 SSID 与 BSSID。
+- 首次 AirPlay 配对使用一次性配对码输入；配对码不落盘，取消或超时后回落到明确的
+  `SETUP_INPUT_UNAVAILABLE`，不会静默使用固定码。
+- 设置页可清除加密的 AirPlay/HAP 配对记录，使下一次连接重新执行 Pair Setup。
 - 视频、音频、麦克风、RTP 时序与重传相关的协议与管线模块。车载音频与麦克风传输尚未
   实现；视频、触摸与兼容性仍需实车验收。
 - 小米、OPPO、vivo、三星的 CarLife mixing 宿主；荣耀仅用于打包。
@@ -95,6 +100,10 @@ Android 侧是分模组设计：`:protocol-api` 定义协议契约，`:protocol-
 
 认证仍属实验阶段。界面会说明实验连接流程验证 challenge 签名、配对签名和加密数据，
 但生产级证书链信任尚未建立。某一个环境连接成功只是一个数据点，不代表通用兼容性。
+
+Android 公共 SDK 不提供应用级解除蓝牙绑定的 API。清除 AirPlay 配对记录属应用内操作；
+若用户同时需要解除 Bluetooth bond，应用只会打开系统蓝牙设置，由用户在系统界面确认，
+不会使用隐藏 API，也不会把“已打开设置”报告为“已解绑”。
 
 ## 环境要求
 

@@ -23,6 +23,11 @@ data class BootstrapEndpoint(val address:String,val port:Int,val receiver:String
     /** Original 4301 declarations stay bound to this endpoint, separate from discovery. */
     val startSessionPeerInfo:StartSessionPeerInfo?=null)
 
+/** An advertised BSSID is usable only as a unicast, non-zero six-byte address. */
+internal fun usableBssid(value:ByteArray?):ByteArray? = value?.copyOf()?.takeIf{
+    it.size==6&&(it[0].toInt() and 1)==0&&it.any{byte->byte.toInt()!=0}
+}
+
 /** Credentials and endpoint discovery are separate; a 57/03 response need not contain 43/01. */
 data class WifiBootstrap(val ssid:String,val password:String,val security:Int,
     val endpoint:BootstrapEndpoint?,val receiverCanReceive:Set<Int> =emptySet(),
@@ -31,7 +36,10 @@ data class WifiBootstrap(val ssid:String,val password:String,val security:Int,
     /** Accepted 43/01 snapshot survives selecting a different discovered endpoint. */
     val startSession:BootstrapEndpoint?=endpoint?.takeIf{it.source==SecurityEntry.IAP_START},
     /** Current-link identity updates; never inherited as authentication by a new link. */
-    val identification:AcceptedIdentification?=null) {
+    val identification:AcceptedIdentification?=null,
+    /** BSSID from 57/03 when it is exactly six bytes. It narrows Android's join
+     *  request without replacing the independently validated SSID/security data. */
+    val bssid:ByteArray?=null) {
     constructor(ssid:String,password:String,security:Int,address:String,port:Int,receiver:String,publicKey:ByteArray?,
                 receiverCanReceive:Set<Int> =emptySet()):this(ssid,password,security,
         BootstrapEndpoint(address,port,receiver,publicKey),receiverCanReceive)
@@ -39,8 +47,15 @@ data class WifiBootstrap(val ssid:String,val password:String,val security:Int,
     val port:Int get()=requireNotNull(endpoint).port
     val receiver:String get()=requireNotNull(endpoint).receiver
     val publicKey:ByteArray? get()=endpoint?.publicKey
-    fun sameNetworkAs(other:WifiBootstrap):Boolean {
+    /** Credentials and an announced BSSID must not redirect a live lease. A missing
+     *  BSSID is compatible, but two different BSSIDs are not. */
+    fun sameNetworkCredentialsAs(other:WifiBootstrap):Boolean {
         if(ssid!=other.ssid||password!=other.password||security!=other.security)return false
+        if(bssid!=null&&other.bssid!=null&&!bssid.contentEquals(other.bssid))return false
+        return true
+    }
+    fun sameNetworkAs(other:WifiBootstrap):Boolean {
+        if(!sameNetworkCredentialsAs(other))return false
         val left=endpoint;val right=other.endpoint
         if(left==null||right==null)return left==right
         return left.address==right.address&&left.port==right.port&&left.receiver==right.receiver&&
@@ -61,7 +76,8 @@ data class WifiBootstrap(val ssid:String,val password:String,val security:Int,
             val security=requireNotNull(announcement.security)
             val password=announcement.password?:if(security==0)"" else
                 throw WifiConfigurationException(2,WifiConfigurationProblem.MISSING_FIELD)
-            return WifiBootstrap(requireNotNull(announcement.ssid),password,security,null,received.toSet())
+            return WifiBootstrap(requireNotNull(announcement.ssid),password,security,null,received.toSet(),
+                bssid=usableBssid(announcement.bssid))
         }
     }
 }
@@ -982,7 +998,8 @@ object Bootstrap {
         // Construct the complete endpoint before the default startSession snapshot.
         // copy(endpoint=...) alone would otherwise retain an incomplete startSession.
         val endpoint=BootstrapEndpoint(address,port,receiver,pub,addresses=addresses,startSessionPeerInfo=peerInfo)
-        val result=WifiBootstrap(ssid,password,security,endpoint)
+        val result=WifiBootstrap(ssid,password,security,endpoint,
+            bssid=usableBssid(announcement?.bssid))
         // Credentials may match, but ready/authentication/metadata belong to this exchange.
         // Network lease reuse must never replace the newly accepted 43/01 snapshot.
         return result
@@ -998,15 +1015,21 @@ object Bootstrap {
         // once, rather than using a racy isActive -> resume pair on each thread.
         r.own(AutoCloseable{stopped.set(true);reject(java.io.IOException("Wi-Fi lease closed"))})
         cont.invokeOnCancellation{stopped.set(true);cancellationRegistration.get()?.close()}
+        val targetBssid=usableBssid(b.bssid)
+        fun bssidText(value:ByteArray?)=value?.takeIf{it.size==6}?.joinToString(":"){String.format(java.util.Locale.ROOT,"%02X",it.toInt() and 255)}?:"any"
+        log("Wi-Fi target SSID=<redacted> bssid="+bssidText(targetBssid)+" channelHint=not applied")
         // 已经连在目标 SSID 上时直接复用现有网络：再发一次 specifier 会触发重新关联，
         // 打断正在使用的链路（现场表现为后续 TCP 连接 8 秒超时）。4301 给的凭据与此一致。
         runCatching{
             val active=cm.activeNetwork
             val caps=active?.let{cm.getNetworkCapabilities(it)}
             if(active!=null&&caps!=null&&caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)){
-                val current=(caps.transportInfo as? android.net.wifi.WifiInfo)?.ssid?.trim('"')
+                val currentInfo=caps.transportInfo as? android.net.wifi.WifiInfo
+                val current=currentInfo?.ssid?.trim('"')
+                val currentBssid=currentInfo?.bssid
+                val bssidMatches=targetBssid==null||currentBssid.equals(bssidText(targetBssid),true)
                 val properties=cm.getLinkProperties(active)
-                if(!current.isNullOrEmpty()&&current==b.ssid&&properties!=null&&
+                if(!current.isNullOrEmpty()&&current==b.ssid&&bssidMatches&&properties!=null&&
                     NetworkLinkReadiness.isReady(properties.interfaceName,properties.linkAddresses.map{it.address})){
                     val monitoring=java.util.concurrent.atomic.AtomicBoolean(true)
                     val monitor=object:ConnectivityManager.NetworkCallback(){
@@ -1027,7 +1050,10 @@ object Bootstrap {
                         r.release(registration)
                         throw java.io.IOException("Wi-Fi reuse lease changed before monitoring")
                     }
-                    log("Wi-Fi already on requested network with usable local addresses; reusing current network")
+                    log("Wi-Fi already on requested network with usable local addresses; reusing current network bssid="+
+                        bssidText(currentBssid?.split(':')?.mapNotNull{it.toIntOrNull(16)?.toByte()}?.toByteArray())+
+                        " frequencyMhz="+currentInfo.frequency+
+                        " local="+fresh.linkAddresses.joinToString(","){it.address.hostAddress?:it.address.toString()})
                     complete(NetworkPath(active,fresh))
                     return@suspendCancellableCoroutine
                 }
@@ -1036,6 +1062,7 @@ object Bootstrap {
             log("Wi-Fi reuse check failed: "+it.javaClass.simpleName)}
         if(stopped.get()||!cont.isActive)return@suspendCancellableCoroutine
         val spec=WifiNetworkSpecifier.Builder().setSsid(b.ssid).apply{
+            if(targetBssid!=null)setBssid(MacAddress.fromBytes(targetBssid))
             when(b.security){0->Unit;2,3->setWpa2Passphrase(b.password);4->setWpa3Passphrase(b.password)}
         }.build()
         val request=NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -1059,11 +1086,19 @@ object Bootstrap {
                 log("Wi-Fi available; waiting for link properties")
             }
             override fun onCapabilitiesChanged(network:Network,c:NetworkCapabilities){
-                if(network==selected)log("Wi-Fi capabilities: internet="+c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)+" restricted="+!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED))
+                if(network==selected){
+                    val info=c.transportInfo as? android.net.wifi.WifiInfo
+                    val actualBssid=info?.bssid?.split(':')?.mapNotNull{it.toIntOrNull(16)?.toByte()}?.toByteArray()
+                    log("Wi-Fi capabilities: internet="+c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)+
+                        " restricted="+!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)+
+                        " bssid="+bssidText(actualBssid)+" frequencyMhz="+info?.frequency)
+                }
             }
             override fun onLinkPropertiesChanged(network:Network,p:LinkProperties){if(network==selected){
                 properties=p
-                log("Wi-Fi link addresses: IPv4="+p.linkAddresses.count{it.address is Inet4Address}+" IPv6="+p.linkAddresses.count{it.address is Inet6Address})
+                log("Wi-Fi link addresses: IPv4="+p.linkAddresses.count{it.address is Inet4Address}+" IPv6="+p.linkAddresses.count{it.address is Inet6Address}+
+                    " local="+p.linkAddresses.joinToString(","){it.address.hostAddress?:it.address.toString()}+
+                    " interface="+p.interfaceName.orEmpty())
                 ready()
             }}
             override fun onBlockedStatusChanged(network:Network,blocked:Boolean){

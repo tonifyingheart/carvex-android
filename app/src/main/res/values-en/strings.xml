@@ -167,4 +167,25 @@
     <string name="experimental_auth">Experimental authentication</string>
     <string name="experimental_auth_supporting">Uses the experimental connection flow while verifying challenge signatures, pairing signatures and encrypted data. Production certificate-chain trust is not established.</string>
     <string name="airplay_security_automatic">Security is selected automatically from supported internal profiles. Missing profiles or authentication material are reported when connecting.</string>
+    <string name="device_paired">%1$s paired</string>
+    <string name="device_pair_failed">Could not pair %1$s</string>
+    <string name="device_pairing_bluetooth">Waiting for system Bluetooth pairing…</string>
+    <string name="bluetooth_not_paired">Not paired · tap to pair</string>
+    <string name="signal_nearby">Nearby device</string>
+    <string name="pair_setup_title">Enter AirPlay pairing code</string>
+    <string name="pair_setup_body">Enter the code shown by the car. Target: %1$s</string>
+    <string name="pair_setup_code">Pairing code</string>
+    <string name="pair_setup_code_supporting">4–8 digits. The code is used once and is never saved.</string>
+    <string name="pair_setup_code_invalid">Enter a 4–8 digit pairing code</string>
+    <string name="action_continue">Continue</string>
+    <string name="settings_clear_pairing">Clear AirPlay pairing</string>
+    <string name="settings_clear_pairing_supporting">Forget encrypted AirPlay records and pair again on the next connection</string>
+    <string name="settings_clear_pairing_confirm_title">Clear saved pairing?</string>
+    <string name="settings_clear_pairing_confirm_body">The next CarPlay connection will perform Pair Setup and ask for the car’s pairing code.</string>
+    <string name="settings_clear_pairing_unpair_bluetooth">Open Bluetooth settings to remove the bond manually</string>
+    <string name="settings_clear_pairing_action">Clear pairing</string>
+    <string name="pair_records_cleared">Cleared %1$d AirPlay pairing records</string>
+    <string name="pair_records_cleared_unbond_manual">Cleared %1$d AirPlay pairing records. Remove the Bluetooth bond in the settings screen that opened.</string>
+    <string name="pair_records_clear_failed">Could not clear AirPlay pairing records</string>
+    <string name="bluetooth_settings_unavailable">Could not open Android Bluetooth settings</string>
 </resources>

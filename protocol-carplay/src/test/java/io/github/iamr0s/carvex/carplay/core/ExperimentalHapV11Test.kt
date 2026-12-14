@@ -58,6 +58,18 @@ class ExperimentalHapV11Test {
         assertTrue(saved)
         assertTrue(heldCode!!.all{it==0.toByte()})
     }
+    @Test fun boundProviderOwnsFreshSetupInputAndCancellationNeverFallsBack(){
+        var supplied=byteArrayOf(0x31,0x32,0x33,0x34)
+        ExperimentalHapV11.authenticate(identifier,peer.public,null,
+            setup={assertArrayEquals(byteArrayOf(0x31,0x32,0x33,0x34),it);peer},
+            verify={ByteArray(32){3}},saveVerified={},setupCodeProvider={supplied})
+        assertTrue(supplied.all{it==0.toByte()})
+        reason(SecurityReason.SETUP_INPUT_UNAVAILABLE){
+            ExperimentalHapV11.authenticate(identifier,peer.public,null,
+                setup={fail("cancelled input must not invoke setup");peer},
+                verify={fail("no verify");byteArrayOf()},saveVerified={},setupCodeProvider={null})
+        }
+    }
     @Test fun failedVerifyNeverSavesOrRetriesSetup(){
         var setups=0
         reason(SecurityReason.PAIR_SIGNATURE_INVALID){ExperimentalHapV11.authenticate(identifier,peer.public,null,

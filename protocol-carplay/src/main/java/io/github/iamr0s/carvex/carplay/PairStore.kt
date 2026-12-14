@@ -12,6 +12,18 @@ import javax.crypto.spec.GCMParameterSpec
 
 class PairStore(context:Context) {
     private val prefs=context.getSharedPreferences("pairing",Context.MODE_PRIVATE)
+    /** User-requested reset of peer records only. The local HAP identity stays stable so
+     *  the car can pair this installation again without creating an unrelated controller. */
+    @Synchronized fun clearRecords():Int {
+        val keys=prefs.all.keys.filter{
+            it.startsWith("peer-")||it.startsWith("record-v2-")||it.startsWith("experiment-hap-v11-")
+        }
+        if(keys.isEmpty())return 0
+        val editor=prefs.edit()
+        keys.forEach(editor::remove)
+        if(!editor.commit())securityFailure(SecurityReason.PAIR_STORE_IO_ERROR,phase="record-clear")
+        return keys.size
+    }
     private fun key():java.security.Key {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
         if(!ks.containsAlias("carwith-pair-store")){

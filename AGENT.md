@@ -170,6 +170,12 @@ CI 运行同一组检查并校验 APK。其中每个 flavor 是独立 job 并行
   状态转移、跳过事件或超时。
 - 当前桥接只支持蓝牙/iAP2 路径（`ConnectionMode.CARPLAY_BLUETOOTH`）。界面中的 Wi-Fi
   与 USB 不是独立的桥接模式，不得描述为可用传输方式。
+- 蓝牙入口允许经典发现并发起 `createBond()`；SSP/PIN 必须由系统界面确认。不得通过
+  隐藏 API 自动解绑或伪造应用内 SSP 完成。
+- 首次 AirPlay 配对码由一次性 UI 输入提供，不得持久化或写日志。固定参考码只能在未绑定
+  provider 的协议测试/显式兼容路径使用；provider 绑定后取消或超时必须失败。
+- 57/03 的 BSSID 仅在原始值长度为 6 时进入 Android `WifiNetworkSpecifier`。BSSID
+  缺失时可按 SSID 加入；两个已知 BSSID 冲突时不得重定向在途 lease。
 - 认证仍属实验阶段。challenge 签名、配对签名和加密数据会检查，但生产级证书链信任
   尚未建立。不得在代码、UI 或文档中声称已经建立。
 - 保持 docset 中的字段顺序、超时归属与状态转换。看起来只是“整理”的顺序变化也是协议

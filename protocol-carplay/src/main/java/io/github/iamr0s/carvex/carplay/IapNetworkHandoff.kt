@@ -25,7 +25,8 @@ class IapNetworkHandoff(
     // assertion that the two iAP message schemas use equivalent Apple enums.
     private fun sameNetwork(a:WifiBootstrap,b:WifiBootstrap):Boolean =
         a.ssid==b.ssid&&a.password==b.password&&
-            (a.security==b.security||(a.security in 2..3&&b.security in 2..3))
+            (a.security==b.security||(a.security in 2..3&&b.security in 2..3))&&
+            (a.bssid==null||b.bssid==null||a.bssid.contentEquals(b.bssid))
 
     @Synchronized fun requireCurrent(){
         check(!state.value.closed&&current()){"Network handoff context retired"}
@@ -81,7 +82,8 @@ class IapNetworkHandoff(
         if(committed){log("Handoff input after endpoint commitment; live session unchanged");return}
         val endpoint=candidate.endpoint?:old?.endpoint
         val base=accepted?:old?:candidate
-        val next=base.copy(endpoint=endpoint,startSession=candidate.startSession?:old?.startSession)
+        val next=base.copy(endpoint=endpoint,startSession=candidate.startSession?:old?.startSession,
+            bssid=candidate.bssid?:old?.bssid?:base.bssid)
         state.value=State(next)
         log("Handoff input="+source+" networkReady=true endpointReady="+(endpoint!=null))
     }
@@ -96,7 +98,7 @@ class IapNetworkHandoff(
         identity.requireCurrent(generation,epoch)
         check(accepted==null){"Bootstrap already attached"}
         state.value.configuration?.let{old->
-            check(old.ssid==value.ssid&&old.password==value.password&&old.security==value.security){
+            check(old.sameNetworkCredentialsAs(value)){
                 "Bootstrap configuration differs from current handoff"}
         }
         accepted=value
@@ -134,7 +136,7 @@ class IapNetworkHandoff(
     @Synchronized fun commit(selected:WifiBootstrap):WifiBootstrap {
         requireCurrent()
         val base=requireNotNull(accepted)
-        check(selected.ssid==base.ssid&&selected.password==base.password&&selected.security==base.security)
+        check(base.sameNetworkCredentialsAs(selected))
         check(selected.authentication==base.authentication&&selected.identification===base.identification)
         requireNotNull(selected.endpoint)
         check(!committed)

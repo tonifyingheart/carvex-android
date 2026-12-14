@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.*
 import java.time.Instant
 import java.util.UUID
 import java.io.File
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class Stage(val title:String) {
@@ -40,6 +42,14 @@ data class SessionState(val id:String="",val stage:Stage=Stage.IDLE,val detail:S
                         val hostHud:String="尚未收到宿主机导航数据",val hostNightMode:Int?=null,
                         val hostUiRequest:String="尚未收到车机界面请求",val hostOptionalActions:Int=0)
 data class Device(val name:String,val address:String)
+/** One non-persistent AirPlay code request. The code itself never enters this object. */
+data class PairSetupPrompt(val token:String,val target:String)
+/** Accept the forms used by head-unit displays (8 digits, spaces or hyphens) and the
+ *  four-digit CarPlay form. Other characters are rejected rather than silently dropped. */
+fun normalizePairSetupCode(raw:String):String? {
+    val compact=raw.trim().replace(Regex("[\\s-]"),"")
+    return compact.takeIf{it.length in 4..8&&it.all(Char::isDigit)}
+}
 /** 学习模式下捕获到的一条 CarPlay 按键事件：只给界面做诊断记录，不参与运行时转发。 */
 data class CapturedKey(val id:String,val label:String)
 enum class Appearance { SYSTEM,LIGHT,DARK }
@@ -116,6 +126,10 @@ object BridgeStore {
     val logs=logState.asStateFlow()
     private val optionState=MutableStateFlow(Options())
     val options=optionState.asStateFlow()
+    private val pairSetupPromptState=MutableStateFlow<PairSetupPrompt?>(null)
+    val pairSetupPrompt=pairSetupPromptState.asStateFlow()
+    private data class PendingPairSetup(val prompt:PairSetupPrompt,val answer:CompletableFuture<ByteArray?>)
+    private var pendingPairSetup:PendingPairSetup?=null
     private lateinit var context:Context
     private data class LogWrite(val generation:Long,val line:String?)
     @Volatile private var logGeneration=0L
@@ -215,10 +229,74 @@ object BridgeStore {
     }
     @Synchronized fun update(id:String,transform:(SessionState)->SessionState){if(mutable.value.id==id)mutable.value=transform(mutable.value)}
     @Synchronized fun begin(attempt:Int):String {
+        cancelPairSetupCode()
         sessionStartup.clear();audioEvidence.clear()
         val id=UUID.randomUUID().toString().take(8);mutable.value=SessionState(id=id,stage=Stage.HOST,attempt=attempt);return id
     }
-    @Synchronized fun idle(){mutable.value=SessionState()}
+    @Synchronized fun idle(){cancelPairSetupCode();mutable.value=SessionState()}
+    /** Begin the exact HAP pair-setup input request selected by AirSession. */
+    @Synchronized fun requestPairSetupCode(sessionId:String,target:String):PairSetupPrompt {
+        pendingPairSetup?.let{it.answer.complete(null)}
+        val prompt=PairSetupPrompt(UUID.randomUUID().toString(),target)
+        pendingPairSetup=PendingPairSetup(prompt,CompletableFuture())
+        pairSetupPromptState.value=prompt
+        log(sessionId,"AirPlay pair-setup input requested UI=true persisted=false")
+        return prompt
+    }
+    /** Called on the protocol worker; UI submission wakes it without logging the code. */
+    fun awaitPairSetupCode(prompt:PairSetupPrompt,timeoutMs:Long):ByteArray? {
+        val pending=synchronized(this){
+            pendingPairSetup?.takeIf{it.prompt.token==prompt.token}
+        }?:return null
+        return try {
+            pending.answer.get(timeoutMs,TimeUnit.MILLISECONDS)
+        }catch(t:java.util.concurrent.TimeoutException){
+            null
+        }catch(t:InterruptedException){
+            Thread.currentThread().interrupt();null
+        }catch(t:java.util.concurrent.ExecutionException){
+            null
+        }finally{
+            synchronized(this){
+                if(pendingPairSetup===pending){
+                    pendingPairSetup=null
+                    pairSetupPromptState.value=null
+                }
+            }
+        }
+    }
+    /** Submit once; the string is normalized here and only the handshake owns the bytes. */
+    fun submitPairSetupCode(token:String,raw:String):Boolean {
+        val code=normalizePairSetupCode(raw) ?: return false
+        val pending=synchronized(this){
+            pendingPairSetup?.takeIf{it.prompt.token==token}
+        }?:return false
+        val accepted=pending.answer.complete(code.toByteArray(Charsets.US_ASCII))
+        if(accepted)synchronized(this){
+            if(pendingPairSetup===pending){
+                pendingPairSetup=null
+                pairSetupPromptState.value=null
+            }
+        }
+        return accepted
+    }
+    fun cancelPairSetupCode(token:String){
+        val pending=synchronized(this){
+            pendingPairSetup?.takeIf{it.prompt.token==token}
+        }?:return
+        pending.answer.complete(null)
+        synchronized(this){
+            if(pendingPairSetup===pending){
+                pendingPairSetup=null
+                pairSetupPromptState.value=null
+            }
+        }
+    }
+    @Synchronized fun cancelPairSetupCode(){
+        pendingPairSetup?.answer?.complete(null)
+        pendingPairSetup=null
+        pairSetupPromptState.value=null
+    }
     fun redact(s:String):String = s.replace(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"),"**:**:**:**:**:**")
         .replace(Regex("(?i)(password|psk|seed|secret|ssid|pairingPin|setupCode)\\s*[:=]\\s*[^,\\s]+"),"$1=<redacted>").take(500)
     @Synchronized fun log(id:String,message:String){

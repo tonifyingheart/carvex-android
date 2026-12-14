@@ -56,6 +56,13 @@ class PairRecordsTest {
         }.diagnostic.localReason)
         assertEquals(PairRecordStatus.QUARANTINED,r.lookup("k").status)
     }
+    @Test fun explicitClearRemovesOnlyTheSelectedPeerRecord(){
+        val r=PairRecords(Memory())
+        val peer=PeerIdentity("peer",ByteArray(32){2})
+        r.stage("k","tx",peer)
+        r.clear("k")
+        assertEquals(PairRecordStatus.ABSENT,r.lookup("k").status)
+    }
     @Test fun corruptAndIoAreNeverAbsence() {
         val m=Memory();m.data["k"]=byteArrayOf(0,1)
         assertEquals(SecurityReason.PAIR_STORE_CORRUPT,assertThrows(SecurityFailure::class.java) { PairRecords(m).lookup("k") }.diagnostic.localReason)

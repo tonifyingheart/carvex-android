@@ -26,7 +26,7 @@ class IapLinkSynchronizationTest {
 
     private class Peer(localTx:Int=2048,localRx:Int=2048,localWindow:Int=32,
         eak:IapLink.EakSchema=IapLink.EakSchema.EAK_RECEIVED_LIST_V1,
-        localAckMs:Int=10,localMaxAck:Int=0):AutoCloseable {
+        localRetryMs:Int=1000,localAckMs:Int=10,localMaxAck:Int=0):AutoCloseable {
         val phoneInput=BoundedByteInput()
         val carInput=BoundedByteInput()
         val phoneOutput=java.io.ByteArrayOutputStream()
@@ -40,7 +40,8 @@ class IapLinkSynchronizationTest {
                 phoneOutput.write(b,off,len);check(carInput.offer(b.copyOfRange(off,off+len)))
             }
         },{logs.add(it)},{failures.add(it);failureSignal.countDown()},localTx,localRx,eak,localWindow,
-            localCumulativeAckTimeoutMs=localAckMs,localMaxCumulativeAck=localMaxAck)
+            localRetransmitTimeoutMs=localRetryMs,localCumulativeAckTimeoutMs=localAckMs,
+            localMaxCumulativeAck=localMaxAck)
         fun put(frame:IapWire.Frame,packetVersion:Int=1){check(phoneInput.offer(IapWire.packet(frame,packetVersion)))}
         fun begin(payload:ByteArray,seq:Int=254):Pair<Future<*>,IapWire.Frame>{
             val started=executor.submit{link.start(allowDirectSyn=true)}
@@ -411,6 +412,22 @@ class IapLinkSynchronizationTest {
             assertEquals(10,IapWire.u16(response.payload,6))
             assertEquals(15,response.payload[8].toInt() and 255)
             assertEquals(0,response.payload[9].toInt() and 255)
+        }
+    }
+
+    /** iPhone 24B156 capture: accept the head unit's 3 s/1.5 s/maxAck=3 timing
+     * with a 127-frame local receive window. */
+    @Test(timeout=6000) fun iphoneCapturedSynOfferMatchesObservedWireParameters(){
+        Peer(localTx=65535,localRx=65535,localWindow=127,
+            localRetryMs=3000,localAckMs=1500,localMaxAck=3).use{peer->
+            val carSyn=byteArrayOf(1,5)+IapWire.be16(65535)+IapWire.be16(3000)+IapWire.be16(1500)+
+                byteArrayOf(30,3,1,0,2)
+            val response=peer.establish(carSyn)
+            assertArrayEquals(
+                byteArrayOf(1,127)+IapWire.be16(65535)+IapWire.be16(3000)+IapWire.be16(1500)+
+                    byteArrayOf(30,3,1,0,2),
+                response.payload
+            )
         }
     }
 

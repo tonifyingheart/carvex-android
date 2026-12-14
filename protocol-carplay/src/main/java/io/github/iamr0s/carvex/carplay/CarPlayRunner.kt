@@ -8,6 +8,7 @@ import io.github.iamr0s.carvex.carplay.core.PairIdentity
 import io.github.iamr0s.carvex.sessioncore.Resources
 import io.github.iamr0s.carvex.carplay.core.RuntimeIapState
 import io.github.iamr0s.carvex.carplay.core.SecurityBinding
+import io.github.iamr0s.carvex.carplay.core.SetupInputProvider
 import io.github.iamr0s.carvex.carplay.core.TouchSample
 
 /**
@@ -106,6 +107,7 @@ class CarPlayRunner(
         localFps: (Int, Int, Int) -> Int?,
         sourceContextCurrent: () -> Boolean,
         controlPublication: CarPlayControlPublication? = null,
+        setupInputProvider: SetupInputProvider? = null,
     ): AirSession = AirSession(
         context, path, bootstrap, options, resources,
         host::log,
@@ -121,6 +123,7 @@ class CarPlayRunner(
         localFps,
         security,
         sourceContextCurrent,
+        setupInputProvider = setupInputProvider,
         controlPublication = controlPublication,
     )
 }

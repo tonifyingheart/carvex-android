@@ -153,6 +153,25 @@ class BootstrapConfigTest {
         val announcement=io.github.iamr0s.carvex.carplay.core.WifiAnnouncement("different","password1",2,149)
         assertThrows(IllegalArgumentException::class.java){Bootstrap.wifiConfig(start(),announcement,null,true){}}
     }
+    @Test fun sixByteAnnouncedBssidSurvivesNetworkAndEndpointConfiguration(){
+        val bssid=byteArrayOf(0xC6.toByte(),0x40,0xD5.toByte(),0x14,0x99.toByte(),0x74)
+        val announcement=io.github.iamr0s.carvex.carplay.core.WifiAnnouncement(
+            "CAR-1","password1",3,153,bssid)
+        val network=WifiBootstrap.networkOnly(announcement,emptySet())
+        assertArrayEquals(bssid,network.bssid)
+        val endpoint=Bootstrap.wifiConfig(start(),announcement,null){}
+        assertArrayEquals(bssid,endpoint.bssid)
+        assertTrue(network.sameNetworkCredentialsAs(endpoint))
+        val other=endpoint.copy(bssid=ByteArray(6){9})
+        assertFalse(endpoint.sameNetworkCredentialsAs(other))
+        assertFalse(endpoint.sameNetworkAs(other))
+        val malformed=WifiBootstrap.networkOnly(io.github.iamr0s.carvex.carplay.core.WifiAnnouncement(
+            "CAR-1","password1",3,153,byteArrayOf(1,2,3)),emptySet())
+        assertNull(malformed.bssid)
+        val multicast=WifiBootstrap.networkOnly(io.github.iamr0s.carvex.carplay.core.WifiAnnouncement(
+            "CAR-1","password1",3,153,ByteArray(6){1}),emptySet())
+        assertNull(multicast.bssid)
+    }
     private fun replace(start:IapFields,id:Int,value:ByteArray)=IapFields(start.ordered.filter{it.first!=id}+listOf(id to value))
     private fun replaceWireless(start:IapFields,id:Int,value:ByteArray):IapFields {
         val group=IapWire.parseFieldList(requireNotNull(start[1]))

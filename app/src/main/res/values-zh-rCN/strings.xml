@@ -121,4 +121,25 @@
     <string name="experimental_auth">实验认证</string>
     <string name="experimental_auth_supporting">使用实验连接流程，保留本次挑战签名、配对签名与加密数据校验；不代表已通过正式证书链认证。</string>
     <string name="airplay_security_automatic">安全流程由程序按内部支持配置自动选择；缺少适用配置或认证材料时会说明原因。</string>
+    <string name="device_paired">%1$s 已配对</string>
+    <string name="device_pair_failed">无法配对 %1$s</string>
+    <string name="device_pairing_bluetooth">等待系统蓝牙配对…</string>
+    <string name="bluetooth_not_paired">尚未配对 · 点击配对</string>
+    <string name="signal_nearby">附近设备</string>
+    <string name="pair_setup_title">输入 AirPlay 配对码</string>
+    <string name="pair_setup_body">请输入车机显示的配对码。目标：%1$s</string>
+    <string name="pair_setup_code">配对码</string>
+    <string name="pair_setup_code_supporting">支持 4–8 位数字。配对码仅使用一次，不会持久保存。</string>
+    <string name="pair_setup_code_invalid">请输入 4–8 位数字配对码</string>
+    <string name="action_continue">继续</string>
+    <string name="settings_clear_pairing">清除 AirPlay 配对</string>
+    <string name="settings_clear_pairing_supporting">删除加密的 AirPlay 配对记录，下次连接重新配对</string>
+    <string name="settings_clear_pairing_confirm_title">清除已保存的配对？</string>
+    <string name="settings_clear_pairing_confirm_body">下次 CarPlay 连接将重新执行 Pair Setup，并询问车机显示的配对码。</string>
+    <string name="settings_clear_pairing_unpair_bluetooth">打开蓝牙设置并手动解除绑定</string>
+    <string name="settings_clear_pairing_action">清除配对</string>
+    <string name="pair_records_cleared">已清除 %1$d 条 AirPlay 配对记录</string>
+    <string name="pair_records_cleared_unbond_manual">已清除 %1$d 条 AirPlay 配对记录。请在刚打开的蓝牙设置中手动解除绑定。</string>
+    <string name="pair_records_clear_failed">无法清除 AirPlay 配对记录</string>
+    <string name="bluetooth_settings_unavailable">无法打开 Android 蓝牙设置</string>
 </resources>

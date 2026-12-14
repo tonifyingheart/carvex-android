@@ -108,6 +108,14 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
      *  同一个设备的**不同**报告。没有它，首见去重会把 03→00→04→00 这一串全吞掉，
      *  而"按键不来"要看的就是这串变化。 */
     private val hidUnknownObserved=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** Experiment mode normally keeps its documented fallback code, but a bound
+     *  provider always owns the input: cancel/timeout must not silently use 3939. */
+    private fun setupCodeForFreshPeer():ByteArray {
+        val provider=setupInputProvider
+        if(provider==null)return "3939".toByteArray(Charsets.US_ASCII)
+        return provider.input(securityBinding)?:securityFailure(SecurityReason.SETUP_INPUT_UNAVAILABLE,
+            layer="AirPlay-pair",phase="pair-setup")
+    }
     private var videoCounter=0L
     private var lastVideoMonoUs:Long?=null
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
@@ -403,7 +411,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             log("control endpoint sources: bonjourPort="+(metadata.port?.toString()?:"none")+" bootstrapPort="+bootstrap.port)
             val discovered=listOfNotNull(metadata.endpoint)+metadata.endpoints
             fun show(xs:List<java.net.InetAddress>)=xs.joinToString(","){a->
-                a.hostAddress+(when(a){is java.net.Inet6Address->"(scope="+a.scopeId+")";else->""})}
+                (a.hostAddress?:a.toString())+(when(a){is java.net.Inet6Address->"(scope="+a.scopeId+")";else->""})}
             // 本端地址要现取：`locals` 是网络就绪那一刻的快照，而 IPv6 link-local 往往晚一步形成
             // （现场日志：IPv4=1/IPv6=0 之后约 1 秒才 IPv6=1），车机却可能只宣告 fe80::。用旧快照会把
             // 唯一可行的候选滤掉。同族过滤保留——拿 IPv4 源去连 IPv6 对端必然失败，等地址就绪才有意义。
@@ -500,7 +508,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                         shared=homeKit.verify(previous)
                     }else{
                         log("Experimental HAP 4301-only fallback: Bonjour pairing id missing; using Pair Setup")
-                        val paired=homeKit.setup(metadata.publicKey,"3939".toByteArray(Charsets.US_ASCII))
+                        val code=setupCodeForFreshPeer()
+                        val paired=try{homeKit.setup(metadata.publicKey,code)}finally{code.fill(0)}
                         val verified=homeKit.verify(paired)
                         store.experimental.saveFallback(identity,receiverAlias,paired)
                         shared=verified
@@ -513,13 +522,16 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                     shared=ExperimentalHapV11.authenticate(boundIdentifier,metadata.publicKey,
                         store.experimental.load(identity,bootstrap.receiver,pairingId),
                         setup={code->homeKit.setup(metadata.publicKey,code)},verify=homeKit::verify,
-                        saveVerified={peer->events.requireCurrent();store.experimental.saveVerified(identity,bootstrap.receiver,pairingId,peer)})
+                        saveVerified={peer->events.requireCurrent();store.experimental.saveVerified(identity,bootstrap.receiver,pairingId,peer)},
+                        setupCodeProvider=if(setupInputProvider==null)null else ({setupCodeForFreshPeer()}))
                     log("Experimental HAP v11 verified; encrypted control/media active; AA/SAP root trust not established")
                 }else{
                     val boundIdentifier=requireNotNull(identifier)
                     val recordKey=store.recordKey(identity,boundIdentifier)
                     val previous=store.records.lookup(recordKey)
                     val setupCode=if(previous.status==PairRecordStatus.ABSENT)setupInputProvider?.input(securityBinding) else null
+                    log("AirPlay Pair Setup required="+(previous.status==PairRecordStatus.ABSENT)+
+                        " input=one-shot-ui available="+(setupCode!=null))
                     val action=try{SecurityRouter.select(inputs.copy(record=previous.status,peerHintPresent=boundIdentifier.isNotEmpty(),
                         setupProviderBound=setupCode?.isNotEmpty()==true))}catch(t:Throwable){setupCode?.fill(0);throw t}
                     val transaction=java.util.UUID.randomUUID().toString()
@@ -531,6 +543,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                         val code=setupCode?:securityFailure(SecurityReason.SETUP_INPUT_UNAVAILABLE,phase="pair-setup")
                         val paired=try{homeKit.setup(metadata.publicKey,code)}finally{code.fill(0)}
                         if(!paired.identifier.contentEquals(boundIdentifier))securityFailure(SecurityReason.PEER_BINDING_CONFLICT)
+                        log("AirPlay Pair Setup signature verified identifierBytes="+paired.identifier.size+
+                            " publicKeyBytes="+paired.public.size)
                         store.records.stage(recordKey,transaction,paired)
                         paired
                     }
@@ -538,6 +552,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                         (metadata.publicKey!=null&&!java.security.MessageDigest.isEqual(metadata.publicKey,target.public)))
                         securityFailure(SecurityReason.PEER_BINDING_CONFLICT)
                     shared=homeKit.verify(target)
+                    log("AirPlay Pair Verify completed; encrypted control active")
                 }
                 controlSiri.reset()
             }

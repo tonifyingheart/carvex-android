@@ -120,6 +120,7 @@ class SessionController(
             BridgeStore.log(id,"Resource close type="+trace.type+" elapsedMs="+trace.elapsedMs+" error="+trace.error)
         }
         val cleanup=SessionTermination{r.close()};termination=cleanup
+        r.own(AutoCloseable{BridgeStore.cancelPairSetupCode()})
         val failed=CompletableDeferred<Throwable>()
         val attemptJob=currentCoroutineContext().job
         val sessionScope=CoroutineScope(currentCoroutineContext())
@@ -565,7 +566,14 @@ class SessionController(
                 if(generateSequence(error){it.cause}.any{it is java.io.EOFException})pendingSourceEof.compareAndSet(null,error)
                 else failure(error)
             })
-            val link=r.own(IapLink(bt.inputStream,bt.outputStream,{BridgeStore.log(id,it)},{sourceFailure.get().invoke(it)}))
+            // iPhone 24B156 advertises this iAP2 link offer (v1/window=127/mtu=65535/
+            // retry=3000ms/ack=1500ms/retries=30/maxAck=3). Match the captured Apple
+            // peer values instead of the older conservative stop-and-wait defaults.
+            val link=r.own(IapLink(bt.inputStream,bt.outputStream,
+                {BridgeStore.log(id,it)},{sourceFailure.get().invoke(it)},
+                localReceiveWindow=127,localRetransmitTimeoutMs=3000,
+                localCumulativeAckTimeoutMs=1500,localMaxRetransmissions=30,
+                localMaxCumulativeAck=3))
             phase(Stage.DETECT,25000){link.start(allowDirectSyn=true)}
             val identity=PairStore(context).identity()
             val networkHandoff=r.own(IapNetworkHandoff(link.generation,link.linkEpoch,o.experiment,
@@ -662,10 +670,18 @@ class SessionController(
             lastBootstrap=bootstrap
 
 
+            val setupInputProvider=SetupInputProvider{binding->
+                val prompt=BridgeStore.requestPairSetupCode(id,BridgeStore.options.value.target)
+                BridgeStore.awaitPairSetupCode(prompt,75_000)?.also{
+                    BridgeStore.log(id,"AirPlay pair-setup input received peerBinding="+binding.peer+
+                        " bytes="+it.size+" persisted=false")
+                }
+            }
             val air=runner.openSession(network,bootstrap,sourceBinding,VideoEncoder.supportedFps(),
                 {sourceContextCurrent.get()&&!ended.get()&&!failed.isCompleted&&
                     link.linkEpoch==sourceBinding.epoch&&link.generation==sourceBinding.generation},
-                controlPublication=networkReady.publication)
+                controlPublication=networkReady.publication,
+                setupInputProvider=setupInputProvider)
             activeAir=air
             // Publication precedes this check: disconnect either captures this
             // AirSession, or prevents its preparation after an earlier null snapshot.

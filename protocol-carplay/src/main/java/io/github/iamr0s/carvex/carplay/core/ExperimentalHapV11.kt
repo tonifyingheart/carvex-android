@@ -27,9 +27,13 @@ object ExperimentalHapV11 {
     fun srp()=PairSetupSrp(dialect=PairSetupProof.EXPERIMENTAL_V11_PADDED)
     fun authenticate(identifier:ByteArray,advertised:ByteArray?,previous:PeerIdentity?,
                      setup:(ByteArray)->PeerIdentity,verify:(PeerIdentity)->ByteArray,
-                     saveVerified:(PeerIdentity)->Unit):ByteArray {
+                     saveVerified:(PeerIdentity)->Unit,setupCodeProvider:(()->ByteArray?)?=null):ByteArray {
         val target=previous?:run {
-            val code="3939".toByteArray(Charsets.US_ASCII)
+            // The fixed reference code remains only when no provider is bound. The Android
+            // client always binds the one-shot UI provider, so cancellation never falls back.
+            val code=if(setupCodeProvider==null)"3939".toByteArray(Charsets.US_ASCII)
+                else setupCodeProvider()?:securityFailure(SecurityReason.SETUP_INPUT_UNAVAILABLE,
+                    layer="AirPlay-pair",phase="pair-setup")
             try{setup(code)}finally{code.fill(0)}
         }
         PairingIdentityBinding.requirePeer(identifier,advertised,target)

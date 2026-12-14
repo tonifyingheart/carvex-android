@@ -19,6 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +31,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -66,6 +69,8 @@ fun SettingsPage(
     val focus = LocalFocusManager.current
     val safe = LocalAppInsets.current.content.toPaddingValues()
     val direction = LocalLayoutDirection.current
+    var showClearPairing by remember { mutableStateOf(false) }
+    var unpairBluetooth by remember { mutableStateOf(false) }
 
     Column(
         modifier
@@ -234,5 +239,54 @@ fun SettingsPage(
                 ),
             )
         }
+        Panel {
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_clear_pairing)) },
+                supportingContent = { Text(stringResource(R.string.settings_clear_pairing_supporting)) },
+                trailingContent = {
+                    Icon(
+                        Icons.Default.DeleteSweep,
+                        contentDescription = stringResource(R.string.settings_clear_pairing),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable { showClearPairing = true },
+            )
+        }
+    }
+    if (showClearPairing) {
+        AlertDialog(
+            onDismissRequest = { showClearPairing = false },
+            title = { Text(stringResource(R.string.settings_clear_pairing_confirm_title)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.settings_clear_pairing_confirm_body))
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 12.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = unpairBluetooth,
+                            onCheckedChange = { unpairBluetooth = it },
+                        )
+                        Text(stringResource(R.string.settings_clear_pairing_unpair_bluetooth))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearPairing = false
+                        vm.clearPairingRecords(unpairBluetooth)
+                    },
+                ) { Text(stringResource(R.string.settings_clear_pairing_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearPairing = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 }

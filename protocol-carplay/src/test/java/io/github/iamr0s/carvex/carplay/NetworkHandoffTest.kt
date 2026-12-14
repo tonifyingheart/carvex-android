@@ -99,6 +99,16 @@ class NetworkHandoffTest {
         f.handoff.announcement(WifiAnnouncement("synthetic","password1",2,null))
         assertSame(first,f.handoff.configuration()!!.endpoint)
     }
+    @Test fun announcedBssidIsRetainedAndConflictingBssidCannotRedirectLease(){
+        val f=Fixture()
+        f.late()
+        val bssid=byteArrayOf(0xC6.toByte(),0x40,0xD5.toByte(),0x14,0x99.toByte(),0x74)
+        f.handoff.announcement(WifiAnnouncement("synthetic","password1",2,null,bssid))
+        assertArrayEquals(bssid,f.handoff.configuration()!!.bssid)
+        f.handoff.announcement(WifiAnnouncement("synthetic","password1",2,null,ByteArray(6){8}))
+        assertArrayEquals(bssid,f.handoff.configuration()!!.bssid)
+        assertTrue(f.logs.any{it.contains("configuration conflict")})
+    }
 
     @Test fun completeSameMessageCredentialsAllowNetworkOnlyStart() {
         val state=IapNetworkHandoff(7,9,true,{true})

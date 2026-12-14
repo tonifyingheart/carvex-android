@@ -11,6 +11,8 @@ import io.github.iamr0s.carvex.sessioncore.BridgeStore
 import io.github.iamr0s.carvex.sessioncore.Stage
 import io.github.iamr0s.carvex.sessioncore.ConnectionMode
 import io.github.iamr0s.carvex.sessioncore.DeviceHistory
+import io.github.iamr0s.carvex.carplay.PairStore
+import io.github.iamr0s.carvex.sessioncore.PairSetupPrompt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,6 +56,7 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
     init {
         observeBridgeState()
         observeBridgeLogs()
+        observePairSetupPrompt()
         BridgeStore.log("ui", appContext.getString(R.string.log_app_started))
         refresh()
     }
@@ -94,6 +97,14 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun observePairSetupPrompt() {
+        viewModelScope.launch {
+            BridgeStore.pairSetupPrompt.collect { prompt ->
+                _state.update { it.copy(pairSetupPrompt = prompt) }
+            }
+        }
+    }
+
     private fun resolveIntent(): ConnectionIntent? {
         val target = BridgeStore.options.value.target.trim()
         if (target.isBlank()) return null
@@ -121,7 +132,8 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                     applySessionState(BridgeStore.state.value)
-                    BridgeStore.log("ui", appContext.getString(R.string.log_scan_result, found.size))
+                    BridgeStore.log("ui",appContext.getString(R.string.log_scan_result,found.size)+
+                        " bonded="+found.count{it.bonded}+" discoveredUnpaired="+found.count{!it.bonded})
                 }
                 .onFailure { error ->
                     _state.update { it.copy(scanning = false) }
@@ -129,6 +141,75 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
                         "ui",
                         "${appContext.getString(R.string.scan_failed)}: ${error.message ?: error.javaClass.simpleName}",
                     )
+                }
+        }
+    }
+
+    /** The framework owns SSP/PIN UI; this only starts and observes the bond state. */
+    fun pair(deviceId: Int) {
+        val device = _state.value.device(deviceId) ?: return
+        if (device.bonded || _state.value.pairingDeviceId != null) return
+        _state.update { it.copy(pairingDeviceId = deviceId) }
+        viewModelScope.launch {
+            runCatching { transport.pair(device) }
+                .onSuccess { paired ->
+                    _state.update { current ->
+                        current.copy(
+                            devices = current.devices.map { if (it.id == deviceId) paired else it },
+                            pairingDeviceId = null,
+                        )
+                    }
+                    BridgeStore.log("ui","Bluetooth pairing completed target=${paired.address} state=BONDED")
+                    say(appContext.getString(R.string.device_paired, paired.name))
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(pairingDeviceId = null) }
+                    BridgeStore.log("ui","Bluetooth pairing failed target=${device.address} reason=${error.message ?: error.javaClass.simpleName}")
+                    say(error.message ?: appContext.getString(R.string.device_pair_failed, device.name))
+                }
+        }
+    }
+
+    fun submitPairingCode(token: String, raw: String) {
+        if (!BridgeStore.submitPairSetupCode(token, raw)) {
+            say(appContext.getString(R.string.pair_setup_code_invalid))
+        }
+    }
+
+    fun cancelPairingCode(token: String) {
+        BridgeStore.cancelPairSetupCode(token)
+        BridgeStore.log("ui","AirPlay pair-setup input cancelled by user")
+    }
+
+    /** Clears encrypted HAP records so the next attempt performs Pair Setup again. */
+    fun clearPairingRecords(unpairBluetooth: Boolean) {
+        viewModelScope.launch {
+            val target = BridgeStore.options.value.target
+            runCatching { withContext(Dispatchers.IO) { PairStore(appContext).clearRecords() } }
+                .onSuccess { count ->
+                    BridgeStore.log("ui","AirPlay pair records cleared count=$count unpairBluetooth=$unpairBluetooth target=${if(target.isBlank())"none" else target}")
+                    if (unpairBluetooth && target.isNotBlank()) {
+                        val device = _state.value.devices.firstOrNull { it.address.equals(target, true) }
+                        if (device != null) {
+                            runCatching { transport.openBluetoothSettings() }
+                                .onSuccess { opened ->
+                                    BridgeStore.log("ui","Bluetooth settings requested for manual unbond target=${device.address} opened=$opened")
+                                    if (!opened) say(appContext.getString(R.string.bluetooth_settings_unavailable))
+                                }
+                                .onFailure {
+                                    BridgeStore.log("ui","Bluetooth settings request failed target=${device.address} reason=${it.message ?: it.javaClass.simpleName}")
+                                    say(appContext.getString(R.string.bluetooth_settings_unavailable))
+                                }
+                        }
+                    }
+                    say(appContext.getString(
+                        if (unpairBluetooth) R.string.pair_records_cleared_unbond_manual else R.string.pair_records_cleared,
+                        count,
+                    ))
+                }
+                .onFailure { error ->
+                    BridgeStore.log("ui","AirPlay pair record clear failed reason=${error.message ?: error.javaClass.simpleName}")
+                    say(error.message ?: appContext.getString(R.string.pair_records_clear_failed))
                 }
         }
     }

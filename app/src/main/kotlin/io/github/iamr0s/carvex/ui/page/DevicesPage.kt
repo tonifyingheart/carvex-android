@@ -186,11 +186,20 @@ fun DevicesPage(
             }
         }
         items(visibleDevices, key = { "device-${it.id}" }) { device ->
+            val pairing = state.pairingDeviceId == device.id
+            val progress = when {
+                pairing -> stringResource(R.string.device_pairing_bluetooth)
+                connecting?.deviceId == device.id -> state.progress.detail
+                else -> null
+            }
             DeviceRow(
                 device = device,
-                busy = connecting != null,
-                progress = state.progress.detail.takeIf { connecting?.deviceId == device.id },
-                onConnect = { nav.askMethod(device.id, false) },
+                busy = connecting != null || state.pairingDeviceId != null,
+                progress = progress,
+                onConnect = {
+                    if (device.bonded) nav.askMethod(device.id, false)
+                    else vm.pair(device.id)
+                },
                 modifier = Modifier.animateItem(),
             )
         }
@@ -378,7 +387,8 @@ private fun DeviceRow(
             Column(Modifier.weight(1f)) {
                 Text(device.name, style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    progress ?: stringResource(device.signal.labelRes),
+                    progress ?: if (device.bonded) stringResource(device.signal.labelRes)
+                    else stringResource(R.string.bluetooth_not_paired),
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )

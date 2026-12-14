@@ -2,6 +2,7 @@ package io.github.iamr0s.carvex.ui.model
 
 import androidx.annotation.StringRes
 import io.github.iamr0s.carvex.R
+import io.github.iamr0s.carvex.sessioncore.PairSetupPrompt
 import io.github.iamr0s.carvex.sessioncore.ConnectionMode
 
 /** How the phone talks to a device. */
@@ -33,6 +34,7 @@ enum class Signal(val label: String, @StringRes val labelRes: Int) {
     Strong("Strong signal", R.string.signal_strong),
     Medium("Medium signal", R.string.signal_medium),
     Weak("Weak signal", R.string.signal_weak),
+    Nearby("Nearby device", R.string.signal_nearby),
     Unknown("Paired device", R.string.signal_paired),
 }
 
@@ -42,6 +44,8 @@ data class Device(
     val signal: Signal,
     /** Real Bluetooth address returned by the framework. */
     val address: String,
+    val bonded: Boolean = true,
+    val rssi: Int? = null,
 )
 
 /** The single connection the app can hold: only one device at a time. */
@@ -97,6 +101,8 @@ data class UiState(
     val settings: Settings = Settings(),
     val logs: List<LogGroup> = emptyList(),
     val manage: Map<Int, ManagePrefs> = emptyMap(),
+    val pairingDeviceId: Int? = null,
+    val pairSetupPrompt: PairSetupPrompt? = null,
 ) {
     fun device(id: Int): Device? = devices.firstOrNull { it.id == id }
 }

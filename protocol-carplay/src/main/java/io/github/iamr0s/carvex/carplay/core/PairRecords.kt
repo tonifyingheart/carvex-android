@@ -74,4 +74,6 @@ class PairRecords(private val storage: PairRecordStorage) {
         val active = old["active"]
         save(key, if (active == null) null else old.filterKeys { it !in setOf("pending", "transaction") } + ("state" to "ACTIVE"))
     }
+    /** Explicit user reset. It never changes local identity or trust policy. */
+    @Synchronized fun clear(key: String) = save(key, null)
 }

@@ -82,9 +82,16 @@ This repository can also live inside the larger research workspace at
 
 ## Current CarPlay capabilities
 
-- Paired-device list, explicit connect/disconnect, per-device settings and diagnostics.
+- Bluetooth discovery for nearby paired and unpaired devices, with a platform-owned
+  pairing flow; SSP/PIN confirmation remains in Android system UI.
 - iAP2 link establishment, identification flow and control-session routing.
-- Wi-Fi handoff and AirPlay control / RTSP setup pipeline.
+- Wi-Fi handoff and AirPlay control / RTSP setup pipeline. When 57/03 carries a
+  six-byte BSSID, Android's join request constrains both SSID and BSSID.
+- One-shot AirPlay pairing-code input for a fresh peer. The code is never persisted;
+  cancellation or timeout reports `SETUP_INPUT_UNAVAILABLE` instead of silently
+  falling back to a fixed code.
+- Settings can clear encrypted AirPlay/HAP peer records so the next connection runs
+  Pair Setup again.
 - Protocol and pipeline modules for video, audio, microphone, RTP timing and
   retransmission. Vehicle audio and microphone transfer are not implemented yet; video,
   touch and compatibility still require vehicle acceptance.
@@ -109,6 +116,11 @@ Authentication is experimental. The UI reports that the experimental connection 
 verifies challenge signatures, pairing signatures and encrypted data, but production
 certificate-chain trust is **not** established. Treat a successful connection in one
 environment as a data point, not as general compatibility.
+
+The public Android SDK has no app-level Bluetooth unbond operation. Clearing AirPlay
+pairing records stays in-app; when the user also wants to remove the Bluetooth bond,
+the app opens Android Bluetooth settings for explicit user confirmation. It does not
+use hidden APIs or report that opening settings removed the bond.
 
 ## Requirements
 

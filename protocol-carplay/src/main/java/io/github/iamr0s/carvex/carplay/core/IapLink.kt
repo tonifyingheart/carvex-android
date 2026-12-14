@@ -47,7 +47,7 @@ class IapLink(input:InputStream, private val output:OutputStream,
     enum class EakSchema { UNSUPPORTED, EAK_RECEIVED_LIST_V1 }
     enum class SynchronizationSchema { LINK_SYNC_V1_RELIABLE, LINK_SYNC_V1_IMMEDIATE_ACK }
     init {
-        require(localMaxTxFrameBytes in 23..65535&&localMaxRxFrameBytes in 23..65535&&localReceiveWindow in 1..32)
+        require(localMaxTxFrameBytes in 23..65535&&localMaxRxFrameBytes in 23..65535&&localReceiveWindow in 1..127)
         require(localRetransmitTimeoutMs in 20..32767&&localCumulativeAckTimeoutMs in 10..32767)
         require(localMaxRetransmissions in 1..30&&localMaxCumulativeAck in 0..127&&localMaxCumulativeAck<=localReceiveWindow)
         require(firstByteTimeoutMs in 0..60_000&&detectTimeoutMs in 0..60_000)
@@ -56,7 +56,7 @@ class IapLink(input:InputStream, private val output:OutputStream,
     private val started=AtomicBoolean(false)
     private val consumerLock=Any()
     private val closed=AtomicBoolean(false)
-    private val incoming=LinkedBlockingQueue<IapCommand>(64)
+    private val incoming=LinkedBlockingQueue<IapCommand>(maxOf(64,localReceiveWindow+16))
     private val deferred=java.util.ArrayDeque<IapCommand>(); private val writeLock=Any()
     /** Guards [deferred] on its own: a re-synchronization must clear it without taking [consumerLock],
      *  because the caller waiting in [await] holds that lock for the whole wait. */

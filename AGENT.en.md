@@ -181,6 +181,15 @@ behavior, Wi-Fi handoff, first frame, or head-unit interoperability.
 - Only the Bluetooth/iAP2 path is backed by the bridge today
   (`ConnectionMode.CARPLAY_BLUETOOTH`). The Wi-Fi and USB entries in the UI are not
   separate bridge modes; do not describe them as working transports.
+- The Bluetooth entry may perform classic discovery and call `createBond()`; SSP/PIN
+  confirmation belongs to Android system UI. Do not use hidden unbond APIs or claim
+  that an app-side dialog completed SSP.
+- A fresh AirPlay pairing code comes from a one-shot UI provider and must never be
+  persisted or logged. The fixed reference code is limited to tests or an explicit
+  compatibility path with no bound provider; cancellation/timeout must fail.
+- A 57/03 BSSID reaches Android `WifiNetworkSpecifier` only when its raw value is
+  six bytes. Missing BSSID permits SSID-only join; two known conflicting BSSIDs must
+  never redirect an in-flight lease.
 - Authentication is experimental. Challenge signatures, pairing signatures and encrypted
   data are checked, but production certificate-chain trust is not established. Do not
   claim otherwise in code, UI or documentation.
