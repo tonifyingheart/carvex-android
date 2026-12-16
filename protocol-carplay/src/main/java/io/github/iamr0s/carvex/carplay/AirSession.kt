@@ -108,8 +108,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
      *  同一个设备的**不同**报告。没有它，首见去重会把 03→00→04→00 这一串全吞掉，
      *  而"按键不来"要看的就是这串变化。 */
     private val hidUnknownObserved=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    /** Experiment mode normally keeps its documented fallback code, but a bound
-     *  provider always owns the input: cancel/timeout must not silently use 3939. */
+    /** Experiment mode normally keeps its documented fallback code. A bound
+     *  provider owns the input when a caller needs an alternative policy. */
     private fun setupCodeForFreshPeer():ByteArray {
         val provider=setupInputProvider
         if(provider==null)return "3939".toByteArray(Charsets.US_ASCII)
@@ -531,7 +531,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                     val previous=store.records.lookup(recordKey)
                     val setupCode=if(previous.status==PairRecordStatus.ABSENT)setupInputProvider?.input(securityBinding) else null
                     log("AirPlay Pair Setup required="+(previous.status==PairRecordStatus.ABSENT)+
-                        " input=one-shot-ui available="+(setupCode!=null))
+                        " input=provider available="+(setupCode!=null))
                     val action=try{SecurityRouter.select(inputs.copy(record=previous.status,peerHintPresent=boundIdentifier.isNotEmpty(),
                         setupProviderBound=setupCode?.isNotEmpty()==true))}catch(t:Throwable){setupCode?.fill(0);throw t}
                     val transaction=java.util.UUID.randomUUID().toString()

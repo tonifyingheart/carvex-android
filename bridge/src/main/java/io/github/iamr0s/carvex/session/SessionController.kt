@@ -671,11 +671,14 @@ class SessionController(
             lastBootstrap=bootstrap
 
 
-            val setupInputProvider=SetupInputProvider{binding->
-                val prompt=BridgeStore.requestPairSetupCode(id,BridgeStore.options.value.target)
-                BridgeStore.awaitPairSetupCode(prompt,75_000)?.also{
-                    BridgeStore.log(id,"AirPlay pair-setup input received peerBinding="+binding.peer+
-                        " bytes="+it.size+" persisted=false")
+            // CarPlay AirPlay receivers use the protocol's fixed default Pair Setup
+            // input. The iPhone path that prompted for nothing either already held a
+            // vehicle Pair Record (Pair Verify) or supplied this value internally.
+            // A fresh Android peer has no iPhone record to import, so it must not block
+            // waiting for a code that this vehicle never displays.
+            val setupInputProvider=SetupInputProvider{_:SecurityBinding->
+                "3939".toByteArray(Charsets.US_ASCII).also{
+                    BridgeStore.log(id,"AirPlay pair-setup using fixed receiver input; UI prompt disabled")
                 }
             }
             val air=runner.openSession(network,bootstrap,sourceBinding,VideoEncoder.supportedFps(),
